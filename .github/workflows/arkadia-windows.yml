@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: arkadia-windows-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   windows:
     runs-on: windows-latest
@@ -39,7 +42,7 @@ jobs:
           if (Test-ReadRequest 'GET' $root ([byte[]]@(1)) $true $root $profile) { throw 'Request body allowed' }
           if (Test-ReadRequest 'GET' $root $null $false $root $profile) { throw 'Unsigned request allowed' }
       - name: Test synthetic saves and backup isolation
-        run: cargo +stable test --locked --lib
+        run: cargo +stable test --release --locked --lib
       - name: Build Windows executable
         run: cargo +stable build --release --locked --bin Arkadia-Save-Manager
       - name: Smoke test without Xbox sign-in

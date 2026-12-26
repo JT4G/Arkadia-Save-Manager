@@ -16,7 +16,7 @@ The cloud backup is private: container metadata may include account or device in
 
 ## Build
 
-The Windows workflow on arkadia-dev runs cargo test --locked --lib, builds the one allowed binary with cargo build --release --locked --bin Arkadia-Save-Manager, and performs a non-network launch smoke test. It publishes the executable, the SHA-256 file, and this documentation as a GitHub Actions artifact.
+The Windows workflow on arkadia-dev runs cargo test --release --locked --lib, builds the one allowed binary with cargo build --release --locked --bin Arkadia-Save-Manager, and performs a non-network launch smoke test. It publishes the executable, the SHA-256 file, and this documentation as a GitHub Actions artifact.
 
 The source retains the upstream Cargo.lock and dependency declarations to pin the exact upstream dependency graph; legacy frontends and network modules are absent from this branch. No cloud requests occur during automated tests. This is not a full third-party dependency audit or a real-account acceptance test. The executable is unsigned; a hash checks the exact build, not antivirus reputation or signing identity.
 

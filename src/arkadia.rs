@@ -196,7 +196,7 @@ mod tests {
         let out = export_snapshot(&[fixture()], &base, Emu::Vodka, &mut |_| {}).unwrap();
         let f = fs::File::open(out.dir.join("Xbox-original-backup.zip")).unwrap();
         let z = zip::ZipArchive::new(f).unwrap();
-        assert!(z.file_names().all(|n| !n.contains("..") && n.starts_with("containers/")));
+        assert!(z.file_names().all(|n| n.is_ok_and(|s| !s.contains("..") && s.starts_with("containers/"))));
         assert!(out.dir.join("PC-story-saves.zip").is_file());
         assert_eq!(fs::read(base.join("sentinel")).unwrap(), b"do not touch");
         fs::remove_dir_all(base).unwrap();
