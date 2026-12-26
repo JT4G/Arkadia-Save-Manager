@@ -121,21 +121,21 @@ pub fn export_snapshot(snap: &[xbox::CloudFile], parent: &Path, emu: Emu, log: L
     if snap.is_empty() { return Err(Error::user("No cloud containers found.")); }
     let dir = create_run(parent)?;
     backup(&dir, snap)?;
-    log(&format!("Original backup saved: {}", dir.join("Xbox-original-backup.zip").display()));
+    log(&format!("Original backup saved: {}", crate::show_path(&dir.join("Xbox-original-backup.zip"))));
     let (mut entries, skipped, count) = stage(snap, emu, log);
     if count == 0 {
-        return Err(Error::user(format!("No verified Xbox story saves. Original backup retained in {}", dir.display())));
+        return Err(Error::user(format!("No verified Xbox story saves. Original backup retained in {}", crate::show_path(&dir))));
     }
     // Staging package only; not a full restore archive.
     entries.sort_by(|a,b| a.0.cmp(&b.0));
     zip_file(&dir.join("PC-story-saves.zip"), &entries)?;
     let notes = format!(
-        "Arkadia Save Manager v0.2 - preview (based on upstream 4.0.1)\r\n\
+        "Arkadia Save Manager v0.3 - preview (based on upstream 4.0.1)\r\n\
          Xbox-original-backup.zip: original cloud container blobs and index; keep privately.\r\n\
          PC-story-saves.zip: verified Xbox-format story slots for {}.\r\n\
          The download/export operation did not write any Xbox or emulator saves.\r\n\
          This is a STAGING archive, not a full emulator backup. It contains no emulator profile/settings.\r\n\
-         For VODKA: close the emulator and game, then select this archive in Arkadia v0.2's Import tab. The app verifies and backs up local saves before installing. For manual import, first back up the entire save directory.\r\n\
+         For VODKA: close the emulator and game, then select this archive in Arkadia v0.3's Guided transfer or Import tab. The app verifies and backs up local saves before installing. For manual import, first back up the entire save directory.\r\n\
          Do NOT replace the whole emulator save directory or overwrite existing versions.\r\n\
          Match the existing emulator user/SCID and slot folders. For an existing slot use a new version above its highest version.\r\n\
          For Victory/Mandy verify importer requirements and retain the current profile before importing.\r\n\

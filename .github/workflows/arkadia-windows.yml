@@ -43,6 +43,8 @@ jobs:
           if (Test-ReadRequest 'GET' $root $null $false $root $profile) { throw 'Unsigned request allowed' }
       - name: Test synthetic saves and backup isolation
         run: cargo +stable test --release --locked --lib
+      - name: Test guided transfer events
+        run: cargo +stable test --release --locked --bin Arkadia-Save-Manager
       - name: Build Windows executable
         run: cargo +stable build --release --locked --bin Arkadia-Save-Manager
       - name: Smoke test without Xbox sign-in
@@ -59,9 +61,41 @@ jobs:
           $hash = (Get-FileHash 'dist/Arkadia-Save-Manager.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  Arkadia-Save-Manager.exe" | Set-Content 'dist/SHA256SUMS.txt' -Encoding ascii
           Write-Host "SHA-256: $hash"
+      - name: Scan exact packaged executable with Windows Defender
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = Join-Path $env:RUNNER_TEMP 'Arkadia-v03-security-scan'
+          New-Item -ItemType Directory -Path $folder | Out-Null
+          Copy-Item 'dist/Arkadia-Save-Manager.exe' $folder/
+          $exe = Join-Path $folder 'Arkadia-Save-Manager.exe'
+          $hash = (Get-FileHash -LiteralPath $exe).Hash
+          $status = Get-MpComputerStatus
+          $status | Select-Object AMServiceEnabled, AMRunningMode, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
+          if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled -or $status.AMRunningMode -ne 'Normal' -or !$status.AntivirusSignatureLastUpdated -or $status.AntivirusSignatureLastUpdated -lt (Get-Date).AddHours(-24)) { throw 'No active scanner with current signatures. No antivirus verdict.' }
+          $since = (Get-Date).AddMinutes(-10)
+          $start = Get-Date
+          Start-MpScan -ScanType CustomScan -ScanPath $folder
+          $completed = $false
+          for ($i = 0; $i -lt 12; $i++) {
+            Start-Sleep -Seconds 5
+            $events = @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1000,1001,1002,1116,1117;StartTime=$since} -ErrorAction SilentlyContinue)
+            $began = @($events | Where-Object {$_.Id -eq 1000 -and $_.TimeCreated -ge $start.AddSeconds(-2) -and $_.Message -like '*Arkadia-v03-security-scan*'})
+            foreach ($event in $began) {
+              $id = [regex]::Match($event.Message, '\{[0-9a-fA-F-]{36}\}').Value
+              if ($id -and @($events | Where-Object { $_.Id -eq 1001 -and $_.Message.Contains($id) }).Count) { $completed = $true }
+            }
+            if ($completed) { break }
+          }
+          $events | Select-Object TimeCreated,Id,Message | Format-List
+          $detections = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $since -and ($_.Resources -join ';') -like '*Arkadia-v03-security-scan*' })
+          if ($detections.Count -or @($events | Where-Object { $_.Id -in 1116,1117 -and $_.Message -like '*Arkadia-v03-security-scan*' }).Count) { throw 'Defender detection recorded. Do not release.' }
+          if (!$completed) { throw 'No matching scan completion event. No confirmed antivirus verdict.' }
+          if ((Get-FileHash -LiteralPath $exe).Hash -cne $hash -or (Get-FileHash 'dist/Arkadia-Save-Manager.exe').Hash -cne $hash) { throw 'Executable changed during scanning' }
+          Write-Host 'Defender scan completed; no matching threat detection recorded. This is not a guarantee of safety.'
       - name: Upload build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Arkadia-Save-Manager-v0.2-windows-x64
+          name: Arkadia-Save-Manager-v0.3-windows-x64
           path: dist/
           if-no-files-found: error

@@ -1,4 +1,4 @@
-# Arkadia Save Manager v0.2 — preview
+# Arkadia Save Manager v0.3 — preview
 
 Created by [JT4G](https://jt4g.com).
 
@@ -6,7 +6,11 @@ A Windows x64 fork of [Noamb15 / GTA 6 Save to Anything](https://github.com/Noam
 
 **Experimental: the Xbox app sign-in technique from upstream uses an unofficial Xbox Live interface. No guarantee of account or service compatibility. No real Xbox account has been used for the preview's automated tests.**
 
-## Using the preview (Windows 11 x64)
+## Guided transfer (Windows 11 x64)
+
+The application opens to **Guided transfer**. Follow five steps: prepare your account, download and verify, confirm the VODKA installation, back up and import, then launch the game. Advanced Download, Import, Backups & restore, and Help & FAQ remain available. Only opt-in gamertag and folder choices are remembered locally in `%LOCALAPPDATA%\ArkadiaSaveManager\preferences.json`; approvals are never saved. Turn off the checkbox or use Forget saved choices in Help to remove them.
+
+### Advanced/manual workflow
 
 1. Save your story progress on the Xbox and quit the game fully. Allow cloud sync to finish.
 2. Sign in to the official Xbox app on Windows using the same account. Do not enter a Microsoft password or device code into Arkadia.
@@ -27,6 +31,6 @@ The cloud backup is private: container metadata may include account or device in
 
 The Windows workflow on arkadia-dev runs cargo test --release --locked --lib, builds the one allowed binary with cargo build --release --locked --bin Arkadia-Save-Manager, and performs a non-network launch smoke test. It publishes the executable, the SHA-256 file, and this documentation as a GitHub Actions artifact.
 
-The source retains the upstream Cargo.lock and dependency declarations to pin the exact upstream dependency graph; legacy frontends and network modules are absent from this branch. No cloud requests occur during automated tests. Local import, version preservation, restore, and rejection of invalid archives/backups are tested with synthetic saves. This is not a full third-party dependency audit or a real-account acceptance test; v0.2 local operations require real-world VODKA testing. The executable is unsigned; a hash checks the exact build, not antivirus reputation or signing identity.
+The source retains the upstream Cargo.lock and dependency declarations to pin the exact upstream dependency graph; legacy frontends and network modules are absent from this branch. No cloud requests occur during automated tests. Local import, version preservation, restore, and rejection of invalid archives/backups are tested with synthetic saves. This is not a full third-party dependency audit or a real-account acceptance test; JT4G validated v0.2 download, backup and import on VODKA v0.9.1; the new guided interface requires real-world acceptance testing. The executable is unsigned; a hash checks the exact build, not antivirus reputation or signing identity.
 
 MIT © 2026 Noamb15. Arkadia modifications by JT4G.

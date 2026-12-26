@@ -1,7 +1,7 @@
-//! Arkadia Save Manager v0.2: read-only Xbox export and explicit local VODKA management.
+//! Arkadia Save Manager v0.3: guided read-only Xbox export and explicit local VODKA management.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use eframe::egui::{self, Color32, Frame, Margin, CornerRadius, RichText, Stroke};
-use gta6save::{arkadia, vodka, victory::Emu};
+use gta6save::{arkadia, preferences, show_path, vodka, victory::Emu};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
@@ -42,7 +42,7 @@ fn primary(ui: &mut egui::Ui, enabled: bool, label: &str) -> bool {
     ui.add_enabled(enabled, egui::Button::new(RichText::new(label).color(BG).strong()).fill(ACCENT).min_size(egui::vec2(0.0, 34.0))).clicked()
 }
 fn path_label(ui: &mut egui::Ui, path: Option<&Path>, empty: &str) {
-    hint(ui, path.map(|p| p.display().to_string()).unwrap_or_else(|| empty.into()));
+    hint(ui, path.map(show_path).unwrap_or_else(|| empty.into()));
 }
 
 enum Event {
@@ -52,10 +52,26 @@ enum Event {
 }
 enum LocalJob { Import(PathBuf), Backup, Restore(PathBuf) }
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Tab { Download, Import, Backups }
+enum Tab { Guided, Download, Import, Backups, Help }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step { Account, Download, Emulator, Import, Done }
+impl Step {
+    fn index(self) -> usize {
+        match self { Self::Account => 0, Self::Download => 1, Self::Emulator => 2, Self::Import => 3, Self::Done => 4 }
+    }
+}
 
 struct Arkadia {
     tab: Tab,
+    step: Step,
+    guided_job: bool,
+    guided_archive: Option<PathBuf>,
+    guided_summary: String,
+    guided_backup: Option<PathBuf>,
+    remember: bool,
+    preference_message: String,
+    last_choices: Option<preferences::Choices>,
     gamertag: String,
     folder: Option<PathBuf>,
     target: Emu,
@@ -78,10 +94,19 @@ struct Arkadia {
 impl Default for Arkadia {
     fn default() -> Self {
         let candidates = vodka::detect();
-        let data = if candidates.len() == 1 { candidates.first().cloned() } else { None };
+        let (saved, preference_message) = match preferences::load() {
+            Ok(saved) => (saved, String::new()),
+            Err(_) => (None, "Saved choices could not be loaded. You can select them again.".into()),
+        };
+        let choices = saved.clone().unwrap_or_default();
+        let data = choices.data.clone().filter(|p| vodka::title_dir(p).is_ok())
+            .or_else(|| if candidates.len() == 1 { candidates.first().cloned() } else { None });
         let backup_list = data.as_deref().and_then(|p| vodka::backups(p).ok()).unwrap_or_default();
         Self {
-            tab: Tab::Download, gamertag: String::new(), folder: None, target: Emu::Vodka,
+            tab: Tab::Guided, step: Step::Account, guided_job: false, guided_archive: None,
+            guided_summary: String::new(), guided_backup: None,
+            remember: saved.is_some(), preference_message, last_choices: saved,
+            gamertag: choices.gamertag, folder: choices.folder.filter(|p| p.is_dir()), target: Emu::Vodka,
             agreed: false, rx: None, log: Vec::new(), status: "Ready".into(), success: None,
             output: None, archive: None, candidates, data, backup_list, restore_source: None,
             last_backup: None, import_confirm: false, restore_confirm: false,
@@ -110,6 +135,7 @@ impl Arkadia {
     }
     fn begin(&mut self, status: &str) -> std::sync::mpsc::Sender<Event> {
         let (tx, rx) = channel();
+        self.guided_job = self.tab == Tab::Guided;
         self.rx = Some(rx);
         self.log.clear();
         self.success = None;
@@ -119,7 +145,7 @@ impl Arkadia {
     fn start_download(&mut self) {
         let Some(out) = self.folder.clone() else { return; };
         let expected = self.gamertag.trim().to_string();
-        let target = self.target;
+        let target = if self.tab == Tab::Guided { self.target = Emu::Vodka; self.guided_archive = None; self.guided_backup = None; Emu::Vodka } else { self.target };
         let tx = self.begin("Reading Xbox cloud saves…");
         self.output = None;
         self.archive = None;
@@ -163,13 +189,24 @@ impl Arkadia {
                         self.success = Some(true);
                         self.log.extend(out.skipped);
                         if self.target == Emu::Vodka { self.archive = Some(out.dir.join("PC-story-saves.zip")); }
+                        if self.guided_job {
+                            self.guided_archive = self.archive.clone();
+                            self.guided_summary = self.status.clone();
+                            self.step = Step::Emulator;
+                            self.agreed = false;
+                        }
                         self.output = Some(out.dir);
                         end = true;
                         break;
                     }
                     Ok(Event::Local(Ok(out))) => {
-                        self.status = out.message;
+                        self.status = out.message.clone();
                         self.success = Some(true);
+                        if self.guided_job {
+                            self.guided_backup = Some(out.backup.clone());
+                            self.guided_summary = out.message.clone();
+                            self.step = Step::Done;
+                        }
                         self.last_backup = Some(out.backup);
                         refresh = true; end = true; break;
                     }
@@ -188,7 +225,7 @@ impl Arkadia {
                 }
             }
         }
-        if end { self.rx = None; }
+        if end { self.rx = None; self.guided_job = false; }
         if refresh { self.refresh_backups(); }
     }
 
@@ -198,7 +235,7 @@ impl Arkadia {
         let mut chosen = self.data.clone();
         if self.candidates.len() > 1 {
             egui::ComboBox::from_id_salt("vodka-found").selected_text("Detected installations").show_ui(ui, |ui| {
-                for p in &self.candidates { ui.selectable_value(&mut chosen, Some(p.clone()), p.display().to_string()); }
+                for p in &self.candidates { ui.selectable_value(&mut chosen, Some(p.clone()), show_path(p)); }
             });
         }
         ui.horizontal_wrapped(|ui| {
@@ -214,6 +251,182 @@ impl Arkadia {
             if let Some(path) = chosen { self.set_data(path); }
         }
         hint(ui, "Choose the data folder containing 7952987A, not the saves subfolder.");
+    }
+
+
+    fn open_folder(&mut self, path: &Path) {
+        self.open(std::ffi::OsStr::new(&show_path(path)));
+    }
+    fn choices(&self) -> preferences::Choices {
+        preferences::Choices { gamertag: self.gamertag.trim().to_owned(), folder: self.folder.clone(), data: self.data.clone() }
+    }
+    fn sync_choices(&mut self) {
+        if !self.remember { return; }
+        let choices = self.choices();
+        if self.last_choices.as_ref() == Some(&choices) { return; }
+        self.preference_message = match preferences::save(&choices) {
+            Ok(()) => "Choices saved on this PC.".into(),
+            Err(_) => "Could not save choices. Transfer functions are still available.".into(),
+        };
+        self.last_choices = Some(choices);
+    }
+    fn remember_panel(&mut self, ui: &mut egui::Ui) {
+        if ui.checkbox(&mut self.remember, "Remember my gamertag and folders on this PC").changed() {
+            self.last_choices = None;
+            if !self.remember {
+                self.preference_message = match preferences::forget() {
+                    Ok(()) => "Saved choices forgotten.".into(),
+                    Err(_) => "Could not remove saved choices. Try again in Help.".into(),
+                };
+            }
+        }
+        hint(ui, "Only these three choices are stored locally. Never stores passwords, sign-in tokens, saves or approvals.");
+        if !self.preference_message.is_empty() { hint(ui, &self.preference_message); }
+    }
+    fn export_picker(&mut self, ui: &mut egui::Ui) {
+        ui.strong("Private export folder");
+        path_label(ui, self.folder.as_deref(), "Choose a folder outside your emulator data.");
+        if ui.button("Choose folder…").clicked() {
+            if let Some(p) = rfd::FileDialog::new().pick_folder() { self.folder = Some(p); }
+        }
+    }
+    fn reset_guided(&mut self) {
+        self.step = Step::Account;
+        self.guided_archive = None;
+        self.guided_backup = None;
+        self.guided_summary.clear();
+        self.agreed = false;
+        self.import_confirm = false;
+        self.status = "Ready for another transfer.".into();
+        self.success = None;
+        self.log.clear();
+    }
+    fn guided_panel(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for (i, title) in ["1 Account", "2 Download", "3 VODKA", "4 Import", "5 Done"].iter().enumerate() {
+                let color = if i <= self.step.index() { ACCENT } else { MUTED };
+                ui.label(RichText::new(*title).color(color).strong());
+                if i != 4 { ui.label(RichText::new("›").color(MUTED)); }
+            }
+        });
+        ui.separator();
+        match self.step {
+            Step::Account => {
+                ui.heading("1. Prepare your Xbox account");
+                ui.label("Transfer your own GTA VI story progress from Xbox to VODKA on this PC.");
+                ui.label("• On Xbox, save your game, quit GTA VI fully and allow cloud sync to finish.");
+                ui.label("• On this PC, open the official Xbox app and sign in to the same account.");
+                ui.strong("Your Xbox gamertag");
+                ui.add(egui::TextEdit::singleline(&mut self.gamertag).desired_width(300.0).hint_text("Enter gamertag"));
+                hint(ui, "We'll check the actual signed-in gamertag during the download. Never enter a password or device code here.");
+                self.remember_panel(ui);
+                if primary(ui, !self.gamertag.trim().is_empty(), "Continue to download →") {
+                    self.agreed = false;
+                    self.step = Step::Download;
+                }
+                ui.separator();
+                if ui.button("Already have a PC-story-saves.zip? Import it instead").clicked() { self.tab = Tab::Import; }
+            }
+            Step::Download => {
+                ui.heading("2. Download & verify your story saves");
+                ui.label(format!("Expected Xbox gamertag: {}", self.gamertag.trim()));
+                hint(ui, "This creates a private Xbox backup and a VODKA-ready story save archive. Nothing is written to the Xbox cloud.");
+                self.export_picker(ui);
+                ui.checkbox(&mut self.agreed, "I understand Xbox app sign-in is unofficial and read-only.");
+                hint(ui, "Account/service compatibility is not guaranteed. Keep the original Xbox backup private.");
+                let ready = self.agreed && self.folder.as_ref().is_some_and(|p| p.is_dir())
+                    && !self.gamertag.trim().is_empty() && cfg!(windows);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("← Back").clicked() { self.step = Step::Account; }
+                    if primary(ui, ready, "Download & verify saves") { self.start_download(); }
+                });
+            }
+            Step::Emulator => {
+                ui.heading("3. Find your VODKA installation");
+                ui.colored_label(ACCENT, &self.guided_summary);
+                hint(ui, "The downloaded saves are ready. Confirm the VODKA data folder you want to use.");
+                self.data_picker(ui);
+                let valid = self.data.as_ref().is_some_and(|p| vodka::title_dir(p).is_ok());
+                if valid { ui.colored_label(ACCENT, "VODKA save layout found."); }
+                else { hint(ui, "Cannot find an existing save layout? Start GTA VI in VODKA once, create a save, close it fully, then Detect again."); }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("← Back").clicked() { self.step = Step::Download; self.agreed = false; }
+                    if primary(ui, valid && self.guided_archive.is_some(), "Continue to import →") {
+                        self.step = Step::Import;
+                        self.import_confirm = false;
+                    }
+                });
+            }
+            Step::Import => {
+                ui.heading("4. Back up & import into VODKA");
+                ui.strong("Destination");
+                path_label(ui, self.data.as_deref(), "No VODKA folder selected.");
+                ui.strong("Verified story save archive");
+                path_label(ui, self.guided_archive.as_deref(), "No guided export found.");
+                ui.label("Arkadia will re-check the archive, back up your entire local save set and then install the new story slots.");
+                hint(ui, "Matching slots will become active, so older progress may disappear from the game menu. Your previous versions, profile and settings are preserved in the verified backup.");
+                ui.separator();
+                ui.checkbox(&mut self.import_confirm, "I closed GTA VI and VODKA completely, and want to import these saves.");
+                let ready = self.import_confirm && self.data.as_ref().is_some_and(|p| vodka::title_dir(p).is_ok())
+                    && self.guided_archive.as_ref().is_some_and(|p| p.is_file()) && cfg!(windows);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("← Back").clicked() { self.step = Step::Emulator; self.import_confirm = false; }
+                    if primary(ui, ready, "Back up & import saves") {
+                        if let Some(p) = self.guided_archive.clone() { self.start_local(LocalJob::Import(p)); }
+                    }
+                });
+            }
+            Step::Done => {
+                ui.label(RichText::new("Transfer complete!").size(23.0).strong().color(ACCENT));
+                ui.label(&self.guided_summary);
+                ui.label("You can now open VODKA and launch GTA VI. Check your story progress in the game's Load menu.");
+                ui.strong("Your safety backup");
+                path_label(ui, self.guided_backup.as_deref(), "See the activity log for the backup location.");
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(p) = self.guided_backup.clone() {
+                        if ui.button("Open backup folder").clicked() { self.open_folder(&p); }
+                    }
+                    if let Some(p) = self.guided_archive.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf) {
+                        if ui.button("Open Xbox export folder").clicked() { self.open_folder(&p); }
+                    }
+                });
+                hint(ui, "If you want your previous local save set back, go to Backups & restore. Keep a separate copy of important backups.");
+                ui.horizontal_wrapped(|ui| {
+                    if primary(ui, true, "Start another transfer") { self.reset_guided(); }
+                    if ui.button("Backups & restore").clicked() { self.tab = Tab::Backups; }
+                });
+            }
+        }
+    }
+    fn help_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Help & frequently asked questions");
+        for (q,a) in [
+            ("How do I transfer saves?", "Use Guided transfer. Prepare your Xbox account, download and verify the story saves, confirm VODKA's data folder, then close the game and import."),
+            ("Why do I need the Xbox app?", "The official Xbox app must be signed into the account that owns the save. Arkadia uses an unofficial Xbox app sign-in technique, checks the gamertag and reads the cloud; compatibility is not guaranteed. It never asks for a password or code."),
+            ("VODKA isn't detected", "Open VODKA and create an initial GTA VI save, close the game and emulator, then select Detect again. If needed, choose the data folder containing 7952987A."),
+            ("Will my old saves disappear?", "Matching story slots become active in the game menu. Arkadia creates a verified backup of the entire previous local save set and retains old slot versions. No Xbox cloud saves are changed."),
+            ("How do I undo an import?", "Close VODKA and GTA VI. In Backups & restore, select the verified pre-import backup, read the confirmation and restore. This restores profile/settings too, and makes a fresh backup of your current saves."),
+            ("Can I use another emulator?", "Download can export for other supported emulators. Direct import, backup and restore are currently VODKA only."),
+            ("Where are my backups?", "The Xbox export folder includes the private original and converted ZIP. Local VODKA backups are in the game's arkadia-backups folder. Copy important backups to another drive. Do not share Xbox-original-backup.zip."),
+            ("An operation failed", "Read the activity log. Do not launch VODKA after an incomplete local operation until you have checked the result and retained the backup. Do not force-close Arkadia while working."),
+            ("My browser or antivirus blocked the download", "Do not override a malware warning. Check the exact release and SHA-256, use normal antivirus protection and report the warning to the developer.")
+        ] {
+            ui.strong(q);
+            hint(ui, a);
+            ui.add_space(4.0);
+        }
+        ui.separator();
+        self.remember_panel(ui);
+        if ui.button("Forget saved choices").clicked() {
+            self.remember = false;
+            self.last_choices = None;
+            self.preference_message = match preferences::forget() {
+                Ok(()) => "Saved choices forgotten.".into(),
+                Err(_) => "Could not remove saved choices.".into(),
+            };
+        }
+        ui.separator();
+        if ui.button("Open guided transfer").clicked() { self.tab = Tab::Guided; }
     }
 
     fn download_panel(&mut self, ui: &mut egui::Ui) {
@@ -238,9 +451,9 @@ impl Arkadia {
         if primary(ui, able, "Download & verify saves") { self.start_download(); }
         if let Some(out) = self.output.clone() {
             ui.separator();
-            hint(ui, out.display().to_string());
+            hint(ui, show_path(&out));
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Open export folder").clicked() { self.open(out.as_os_str()); }
+                if ui.button("Open export folder").clicked() { self.open_folder(&out); }
                 if self.archive.is_some() && ui.button("Import into VODKA →").clicked() { self.tab = Tab::Import; }
             });
         }
@@ -272,7 +485,7 @@ impl Arkadia {
         self.data_picker(ui);
         if let Some(data) = self.data.clone() {
             if let Ok(title) = vodka::title_dir(&data) {
-                hint(ui, format!("Local backup folder: {}", title.join("arkadia-backups").display()));
+                hint(ui, format!("Local backup folder: {}", show_path(&title.join("arkadia-backups"))));
             }
         }
         ui.horizontal_wrapped(|ui| {
@@ -314,8 +527,8 @@ impl Arkadia {
             }
         });
         if let Some(p) = self.last_backup.clone() {
-            hint(ui, format!("Latest local backup: {}", p.display()));
-            if ui.button("Open local backup").clicked() { self.open(p.as_os_str()); }
+            hint(ui, format!("Latest local backup: {}", show_path(&p)));
+            if ui.button("Open local backup").clicked() { self.open_folder(&p); }
         }
         if !self.log.is_empty() {
             ui.separator();
@@ -353,14 +566,18 @@ impl eframe::App for Arkadia {
                 });
                 ui.colored_label(ACCENT, "Xbox retail → PC emulator • read-only cloud access");
                 ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
+                ui.add_enabled_ui(!busy, |ui| { ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut self.tab, Tab::Guided, "Guided transfer");
                     ui.selectable_value(&mut self.tab, Tab::Download, "Download");
                     ui.selectable_value(&mut self.tab, Tab::Import, "Import");
                     ui.selectable_value(&mut self.tab, Tab::Backups, "Backups & restore");
-                });
+                    ui.selectable_value(&mut self.tab, Tab::Help, "Help & FAQ");
+                }); });
                 ui.add_space(3.0);
                 panel(ui, |ui| {
                     ui.add_enabled_ui(!busy, |ui| match self.tab {
+                        Tab::Guided => self.guided_panel(ui),
+                        Tab::Help => self.help_panel(ui),
                         Tab::Download => self.download_panel(ui),
                         Tab::Import => self.import_panel(ui),
                         Tab::Backups => self.backup_panel(ui),
@@ -370,6 +587,44 @@ impl eframe::App for Arkadia {
                 panel(ui, |ui| self.activity(ui));
             });
         });
+        self.sync_choices();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn guided_events_only_advance_on_success() {
+        let mut app = Arkadia::default();
+        app.tab = Tab::Guided;
+        app.step = Step::Download;
+        let tx = app.begin("test download");
+        tx.send(Event::Download(Err(gta6save::Error::user("synthetic failure")))).unwrap_or_else(|_| panic!("send failed"));
+        app.poll();
+        assert!(app.step == Step::Download && app.guided_archive.is_none());
+        let tx = app.begin("test download");
+        let dir = PathBuf::from("synthetic-export");
+        let archive = dir.join("PC-story-saves.zip");
+        tx.send(Event::Download(Ok(arkadia::Export { dir, count: 14, skipped: vec![] }))).unwrap_or_else(|_| panic!("send failed"));
+        app.poll();
+        assert!(app.step == Step::Emulator && app.guided_archive == Some(archive.clone()));
+        app.step = Step::Import;
+        let tx = app.begin("test import");
+        tx.send(Event::Local(Err(gta6save::Error::user("synthetic failure")))).unwrap_or_else(|_| panic!("send failed"));
+        app.poll();
+        assert!(app.step == Step::Import && app.guided_backup.is_none());
+        let tx = app.begin("test import");
+        tx.send(Event::Local(Ok(vodka::LocalResult { backup: PathBuf::from("synthetic-backup"), message: "Imported 14 slots".into() }))).unwrap_or_else(|_| panic!("send failed"));
+        app.poll();
+        assert!(app.step == Step::Done && app.guided_backup.is_some());
+        app.reset_guided();
+        assert!(app.step == Step::Account && app.guided_archive.is_none() && !app.import_confirm && !app.agreed);
+        app.tab = Tab::Download;
+        let tx = app.begin("advanced download");
+        tx.send(Event::Download(Ok(arkadia::Export { dir: PathBuf::from("advanced"), count: 1, skipped: vec![] }))).unwrap_or_else(|_| panic!("send failed"));
+        app.poll();
+        assert!(app.step == Step::Account && app.guided_archive.is_none());
     }
 }
 

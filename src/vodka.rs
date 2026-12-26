@@ -36,13 +36,13 @@ fn plain(path: &Path) -> Result<fs::Metadata> {
         link |= m.file_attributes() & 0x400 != 0;
     }
     if link || (!m.is_file() && !m.is_dir()) {
-        return Err(Error::user(format!("Refusing link, junction or special file: {}", path.display())));
+        return Err(Error::user(format!("Refusing link, junction or special file: {}", crate::show_path(path))));
     }
     Ok(m)
 }
 
 fn dir(path: &Path) -> Result<()> {
-    if !plain(path)?.is_dir() { return Err(Error::user(format!("Not a folder: {}", path.display()))); }
+    if !plain(path)?.is_dir() { return Err(Error::user(format!("Not a folder: {}", crate::show_path(path)))); }
     Ok(())
 }
 
@@ -204,7 +204,7 @@ fn backup_at(title: &Path, log: Log) -> Result<(PathBuf, Inventory)> {
     copy_verified(&source, &backup.join("saves"), &expected)?;
     let json = serde_json::to_vec_pretty(&expected).map_err(|e| Error::other(e.to_string()))?;
     write_new(&backup.join(MANIFEST), &json)?;
-    log(&format!("Verified local backup: {}", backup.display()));
+    log(&format!("Verified local backup: {}", crate::show_path(&backup)));
     Ok((backup, expected))
 }
 
@@ -322,7 +322,7 @@ pub fn import(data: &Path, archive: &Path, log: Log) -> Result<LocalResult> {
             for (from, to) in moved.iter().rev() {
                 if fs::rename(to, from).is_err() { rollback_ok = false; }
             }
-            return Err(Error::user(format!("Import stopped: {e}. Rollback {}. Verified backup: {}", if rollback_ok {"completed"} else {"incomplete; do not start VODKA until restored"}, backup.display())));
+            return Err(Error::user(format!("Import stopped: {e}. Rollback {}. Verified backup: {}", if rollback_ok {"completed"} else {"incomplete; do not start VODKA until restored"}, crate::show_path(&backup))));
         }
         moved.push((staged.clone(), target));
         log(&format!("{name}: installed as v{version}"));
@@ -344,7 +344,7 @@ pub fn restore(data: &Path, selected: &Path, log: Log) -> Result<LocalResult> {
     check_tree_layout(&original)?;
     let mf = selected.join(MANIFEST);
     if !plain(&mf)?.is_file() || fs::metadata(&mf)?.len() > 8 * 1024 * 1024 {
-        return Err(Error::user("This is not a verified Arkadia v0.2 local backup."));
+        return Err(Error::user("This is not a verified Arkadia v0.2+ local backup."));
     }
     let expected: Inventory = serde_json::from_slice(&fs::read(mf)?).map_err(|_| Error::user("Invalid local backup manifest."))?;
     if inventory(&original)? != expected { return Err(Error::user("Backup files do not match their SHA-256 manifest.")); }
@@ -359,9 +359,9 @@ pub fn restore(data: &Path, selected: &Path, log: Log) -> Result<LocalResult> {
     fs::rename(&saves, &old)?;
     if let Err(e) = fs::rename(&staged, &saves) {
         let rolled_back = fs::rename(&old, &saves).is_ok();
-        return Err(Error::user(format!("Restore failed: {e}. Rollback {}. Original: {}. Verified backup: {}", if rolled_back {"completed"} else {"failed; do not start VODKA"}, old.display(), backup.display())));
+        return Err(Error::user(format!("Restore failed: {e}. Rollback {}. Original: {}. Verified backup: {}", if rolled_back {"completed"} else {"failed; do not start VODKA"}, crate::show_path(&old), crate::show_path(&backup))));
     }
-    log(&format!("Previous active save tree retained: {}", old.display()));
+    log(&format!("Previous active save tree retained: {}", crate::show_path(&old)));
     let _ = fs::remove_dir(&stage);
     Ok(LocalResult { backup, message: "Restored verified backup. Previous save set preserved.".into() })
 }
