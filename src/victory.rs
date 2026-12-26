@@ -1,11 +1,6 @@
-//! Victory's side: its fixed save layout (from Victory's save_share.rs), the slot files, and reading
-//! this PC's Victory saves and profile.
+//! Xbox-compatible slot layout and emulator format identifiers (Noamb15, MIT).
 
 use crate::asav::{joaat_signed, put_u32};
-use crate::places::{self, env_dir};
-use crate::{Error, Log, Result};
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 pub const TITLE_ID: &str = "7952987A";
 pub const VICTORY_USER: &str = "0009000000000001"; // Victory's one player
