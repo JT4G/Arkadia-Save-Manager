@@ -2,10 +2,14 @@
 name = "gta6save"
 version = "4.0.1"
 edition = "2024"
-description = "Move GTA VI saves between PS5 and any PC emulator (Victory, Mandy, VODKA, LarpCity, ...), and between emulators."
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+description = "Arkadia Save Manager: read-only Xbox cloud save export"
 license = "MIT"
-repository = "https://github.com/Noamb15/gta6-save-to-anything"
-authors = ["Noamb15"]
+repository = "https://github.com/JT4G/Arkadia-Save-Manager"
+authors = ["Noamb15", "JT4G"]
 
 [dependencies]
 aes = "0.9.4"
@@ -38,14 +42,8 @@ fontique = { version = "0.11", default-features = false, features = ["fontconfig
 winit = { version = "0.30", default-features = false, features = ["wayland-dlopen", "wayland-csd-adwaita"] }
 
 [[bin]]
-name = "GTA6-Save-to-Anything"
-path = "src/bin/anything_app.rs"
-
-# The converter on the website: site/build.sh builds it with --features web for wasm32-wasip1
-[[bin]]
-name = "gta6save-web"
-path = "src/bin/web.rs"
-required-features = ["web"]
+name = "Arkadia-Save-Manager"
+path = "src/bin/arkadia_app.rs"
 
 [features]
 web = []

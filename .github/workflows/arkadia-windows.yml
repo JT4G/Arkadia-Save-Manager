@@ -1,0 +1,64 @@
+name: Arkadia Windows Preview
+on:
+  push:
+    branches: [arkadia-dev]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install Rust
+        run: rustup update stable --no-self-update
+      - name: Parse the read-only PowerShell helper
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'src/xbox_broker.ps1'), [ref]$tokens, [ref]$errors)
+          if ($errors.Count -ne 0) { $errors | Out-String | Write-Error; exit 1 }
+          # Only load pure validation functions: never execute the helper/sign-in.
+          foreach ($name in @('Test-SafePath','Test-ReadRequest')) {
+            $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name }, $true)
+            if (-not $f) { throw "Missing validation function: $name" }
+            . ([scriptblock]::Create($f.Extent.Text))
+          }
+          $root = 'https://titlestorage.xboxlive.com/connectedstorage/users/xuid(123)/scids/00000000-0000-0000-0000-00007952987a'
+          $profile = 'https://profile.xboxlive.com/users/me/profile/settings?settings=Gamertag'
+          if (-not (Test-ReadRequest 'GET' ($root + '?maxItems=100') $null $true $root $profile)) { throw 'Valid read refused' }
+          foreach ($method in @('POST','PUT','DELETE','PATCH','HEAD')) {
+            if (Test-ReadRequest $method $root $null $true $root $profile) { throw "Mutation allowed: $method" }
+          }
+          foreach ($url in @('https://example.org/', ($root + '/lock'), ($root + '/../x'), ($root + '/%2fother'), ($root.Replace('123','456')))) {
+            if (Test-ReadRequest 'GET' $url $null $true $root $profile) { throw "Unsafe address allowed: $url" }
+          }
+          if (Test-ReadRequest 'GET' $root ([byte[]]@(1)) $true $root $profile) { throw 'Request body allowed' }
+          if (Test-ReadRequest 'GET' $root $null $false $root $profile) { throw 'Unsigned request allowed' }
+      - name: Test synthetic saves and backup isolation
+        run: cargo +stable test --locked --lib
+      - name: Build Windows executable
+        run: cargo +stable build --release --locked --bin Arkadia-Save-Manager
+      - name: Smoke test without Xbox sign-in
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath '.\target\release\Arkadia-Save-Manager.exe' -ArgumentList '--self-test' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Smoke test failed: $($p.ExitCode)" }
+      - name: Package exact executable and checksum
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Copy-Item 'target/release/Arkadia-Save-Manager.exe' dist/
+          Copy-Item LICENSE,README.md dist/
+          $hash = (Get-FileHash 'dist/Arkadia-Save-Manager.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Arkadia-Save-Manager.exe" | Set-Content 'dist/SHA256SUMS.txt' -Encoding ascii
+          Write-Host "SHA-256: $hash"
+      - name: Upload build artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Arkadia-Save-Manager-windows-x64-preview
+          path: dist/
+          if-no-files-found: error

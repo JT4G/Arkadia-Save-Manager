@@ -1,19 +1,11 @@
-# GTA 6 Save to Anything: the Xbox cloud helper.
-#
-# The app starts this inside the Xbox app's package (Invoke-CommandInDesktopPackage), as you and never as
-# administrator, so it can use the Xbox app's own sign-in. It signs each request there and sends it. No
-# password, token or cookie ever leaves this process or is written to disk. It sends only:
-#   - GET  https://profile.xboxlive.com/users/me/profile/settings?settings=Gamertag   (who is signed in)
-#   - GET, POST, PUT under GTA VI's cloud saves (Connected Storage) of that account, and DELETE of its lock
-#   - an unsigned PUT to the upload address (*.blob.core.windows.net) the save service gave for a new file
-# It talks to the app over a named pipe only you can open, one JSON line per request, and stops when the app
-# closes the pipe, or after two minutes if the app never connects.
+# Arkadia Save Manager read-only helper, adapted from Noamb15 (MIT).
+# Only signed GET requests for the current account and GTA VI are allowed.
 param([Parameter(Mandatory = $true)][ValidatePattern('^GTA6SaveToAnything-[0-9a-f]{32}$')][string]$PipeName)
 
 $ErrorActionPreference = 'Stop'
 $Gta6Scid = '00000000-0000-0000-0000-00007952987a'   # GTA VI (title 0x7952987A)
 $ProfileUrl = 'https://profile.xboxlive.com/users/me/profile/settings?settings=Gamertag'
-$KeepHeaders = @('etag', 'retry-after', 'x-err', 'x-ms-error-code', 'content-type', 'ms-cv', 'location')
+$KeepHeaders = @('etag', 'retry-after', 'x-err', 'x-ms-error-code', 'content-type', 'ms-cv', 'content-length')
 
 function Get-Clean([string]$text) {
     # an error's text without addresses or anything that looks like a token
@@ -30,6 +22,15 @@ function Test-SafePath([string]$url) {
     $u = $null
     if (-not [Uri]::TryCreate($url, [UriKind]::Absolute, [ref]$u)) { return $false }
     return $u.Scheme -eq 'https' -and $u.IsDefaultPort -and [string]::IsNullOrEmpty($u.UserInfo)
+}
+
+function Test-ReadRequest([string]$method, [string]$url, [byte[]]$body, [bool]$sign, [string]$storage, [string]$profile) {
+    if ($method -cne 'GET' -or -not $sign -or ($null -ne $body -and $body.Length -gt 0)) { return $false }
+    if (-not (Test-SafePath $url)) { return $false }
+    $inStorage = $url -ceq $storage -or $url.StartsWith($storage + '/', [StringComparison]::Ordinal) -or $url.StartsWith($storage + '?', [StringComparison]::Ordinal)
+    if (-not ($inStorage -or $url -ceq $profile)) { return $false }
+    if ($url.StartsWith($storage + '/lock', [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    return $true
 }
 
 $pipe = $null; $http = $null; $manager = $null
@@ -91,21 +92,20 @@ try {
         $h.UseCookies = $false
         $c = New-Object System.Net.Http.HttpClient($h)
         $c.Timeout = [TimeSpan]::FromSeconds(60)
+        $c.MaxResponseContentBufferSize = 64 * 1024 * 1024
         return $c
     }
     $http = New-Http
 
     function Invoke-Request($method, [string]$url, $headers, [byte[]]$body, [bool]$sign, [bool]$refresh) {
-        $msg = New-Object System.Net.Http.HttpRequestMessage((New-Object System.Net.Http.HttpMethod($method)), $url)
+        if (-not (Test-ReadRequest $method $url $body $sign $storage $ProfileUrl)) { throw 'read-only request refused' }
+        $msg = New-Object System.Net.Http.HttpRequestMessage((New-Object System.Net.Http.HttpMethod('GET')), $url)
         try {
-            if ($null -ne $body -and $body.Length -gt 0) { $msg.Content = New-Object System.Net.Http.ByteArrayContent(, $body) }
             if ($null -ne $headers) {
                 foreach ($p in $headers.PSObject.Properties) {
                     $n = ([string]$p.Name).ToLowerInvariant()
-                    if ($n -in @('authorization', 'signature', 'host', 'content-length', 'cookie')) { continue }
-                    if ($n -eq 'content-type') {
-                        if ($null -ne $msg.Content) { $msg.Content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse([string]$p.Value) }
-                    } else { $null = $msg.Headers.TryAddWithoutValidation([string]$p.Name, [string]$p.Value) }
+                    if ($n -notin @('x-xbl-contract-version','accept','accept-language','x-xbl-pfn','accept-encoding','ms-cv')) { throw 'refused header' }
+                    $null = $msg.Headers.TryAddWithoutValidation([string]$p.Name, [string]$p.Value)
                 }
             }
             if ($sign) {
@@ -115,10 +115,7 @@ try {
                     $fr = $requestType.GetProperty('ForceRefresh')
                     if ($null -ne $fr -and $fr.CanWrite) { $fr.SetValue($req, $true, $null) }
                 }
-                if ($null -ne $body -and $body.Length -gt 0) {
-                    $buf = [System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions]::AsBuffer($body)
-                    $requestType.GetProperty('Body').SetValue($req, $buf, $null)
-                }
+
                 $cred = Wait-Op ($user.GetTokenAndSignatureAsync($req)) $resultType
                 $null = $msg.Headers.TryAddWithoutValidation('Authorization', [string]$cred.Token)
                 if ($cred.Signature) { $null = $msg.Headers.TryAddWithoutValidation('Signature', [string]$cred.Signature) }
@@ -161,22 +158,10 @@ try {
         $q = $line | ConvertFrom-Json
         if ($q.close -eq $true) { Send-Line @{ closed = $true }; break }
         try {
-            $method = ([string]$q.method).ToUpperInvariant()
+            if ([string]$q.method -cne 'GET' -or $q.sign -ne $true -or [string]$q.body -ne '') { throw 'read-only GET required' }
             $url = [string]$q.url
-            $sign = $q.sign -eq $true
-            if (-not (Test-SafePath $url)) { throw 'refused address' }
-            if ($sign) {
-                $inStorage = $url -eq $storage -or $url.StartsWith($storage + '/', [StringComparison]::Ordinal) -or $url.StartsWith($storage + '?', [StringComparison]::Ordinal)
-                if (-not ($inStorage -or ($method -eq 'GET' -and $url -eq $ProfileUrl))) { throw 'refused address' }
-                if ($method -notin @('GET', 'POST', 'PUT', 'DELETE')) { throw 'refused method' }
-                if ($method -eq 'DELETE' -and -not $url.StartsWith($storage + '/lock?', [StringComparison]::Ordinal)) { throw 'refused method' }
-            } else {
-                $host_ = ([Uri]$url).Host.ToLowerInvariant()
-                if ($method -ne 'PUT' -or $host_ -notmatch '^[a-z0-9]{3,24}\.blob\.core\.windows\.net$') { throw 'refused address' }
-            }
-            $body = if ($q.body) { [Convert]::FromBase64String([string]$q.body) } else { [byte[]]@() }
             if ($q.fresh -eq $true) { $old = $http; $http = New-Http; try { $old.Dispose() } catch {} }
-            $reply = Invoke-Request $method $url $q.headers $body $sign ($q.refresh -eq $true)
+            $reply = Invoke-Request 'GET' $url $q.headers $null $true ($q.refresh -eq $true)
         } catch {
             $deep = $_.Exception
             while ($null -ne $deep.InnerException) { $deep = $deep.InnerException }

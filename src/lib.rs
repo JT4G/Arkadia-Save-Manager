@@ -1,36 +1,9 @@
-//! GTA VI save converter: PS5 <-> any PC emulator (Victory, Mandy, VODKA, LarpCity, ...), and one PC
-//! emulator <-> another (all run the Xbox Series build and keep the same save files).
-//!
-//! PS5 and Xbox story saves (`SARC` files, "ASAV" containers) are encrypted with the same key, so the
-//! encrypted data is copied unchanged. Only the platform parts are rebuilt: the header version
-//! (1 = PS5, 2 = Xbox), the header checksum, the 32-byte integrity trailer, and the slot files.
-//! Every converted save is decrypted again and checked against the original before anything is written.
-
+//! Arkadia Save Manager: read-only Xbox cloud export.
 pub mod asav;
-#[cfg(not(target_family = "wasm"))]
-pub mod cli;
-pub mod emu_to_emu;
-pub mod files;
-pub mod inspect;
 pub mod params;
-pub mod places;
-#[cfg(not(target_family = "wasm"))]
-pub mod report;
-pub mod ps5_to_victory;
-#[cfg(not(target_family = "wasm"))]
-pub mod time_machine;
 pub mod victory;
-pub mod victory_to_ps5;
-#[cfg(not(target_family = "wasm"))]
-pub mod vote;
-#[cfg(any(feature = "web", target_family = "wasm"))]
-pub mod web;
-#[cfg(not(target_family = "wasm"))]
 pub mod xbox;
-#[cfg(not(target_family = "wasm"))]
-pub mod xbox_code;
-#[cfg(not(target_family = "wasm"))]
-pub mod xbox_fake;
+pub mod arkadia;
 
 use std::fmt;
 

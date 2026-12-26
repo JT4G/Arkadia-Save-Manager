@@ -8,6 +8,8 @@ use ctr::cipher::{KeyIvInit, StreamCipher};
 
 pub const HDR: usize = 0x170;
 pub const TAG: usize = 32;
+pub const MAX_SAVE: usize = 64 * 1024 * 1024;
+pub const MAX_DECODED: usize = 128 * 1024 * 1024;
 pub const JOAAT_SEED: u32 = 0x4BF6_72ED;
 pub const ENCRYPTED: u32 = 0x80;
 pub const INTEGRITY: u32 = 0x100;
@@ -146,7 +148,8 @@ fn idx(s: &[u8], i: usize) -> Result<u8> {
 
 /// Raw LZ4 block decoder (same rules and errors as the Python one).
 pub fn lz4_decompress(s: &[u8]) -> Result<Vec<u8>> {
-    let mut o: Vec<u8> = Vec::with_capacity(s.len() * 4);
+    if s.len() > MAX_SAVE { return Err(Error::user("Compressed save exceeds 64 MiB.")); }
+    let mut o: Vec<u8> = Vec::with_capacity(s.len().min(1024 * 1024));
     let (mut i, n) = (0usize, s.len());
     while i < n {
         let t = s[i];
@@ -162,7 +165,8 @@ pub fn lz4_decompress(s: &[u8]) -> Result<Vec<u8>> {
                 }
             }
         }
-        let end = (i + l).min(n);
+        let end = i.checked_add(l).filter(|e| *e <= n).ok_or_else(|| Error::other("LZ4 literal exceeds input"))?;
+        if o.len().checked_add(l).is_none_or(|len| len > MAX_DECODED) { return Err(Error::user("Decoded save exceeds 128 MiB.")); }
         if i < n {
             o.extend_from_slice(&s[i..end]);
         }
@@ -184,6 +188,7 @@ pub fn lz4_decompress(s: &[u8]) -> Result<Vec<u8>> {
             }
         }
         m += 4;
+        if o.len().checked_add(m).is_none_or(|len| len > MAX_DECODED) { return Err(Error::user("Decoded save exceeds 128 MiB.")); }
         if off == 0 || off > o.len() {
             return Err(Error::other(format!("bad LZ4 offset {} at input 0x{:x}", off, i)));
         }
@@ -330,7 +335,9 @@ pub fn parse_jsav(jsav: &[u8]) -> Result<JsavInfo> {
     }
     let (nc, ns) = (u32_at(jsav, 8), u32_at(jsav, 12));
     let mut bad = 0u32;
-    for k in 0..(nc as usize + ns as usize) {
+    let count = nc as usize + ns as usize;
+    if count > jsav.len().saturating_sub(16) / 20 { return Err(Error::other("JSAV index exceeds file.")); }
+    for k in 0..count {
         let at = 16 + 20 * k;
         let h = u32_at_checked(jsav, at)?;
         let _ = u32_at_checked(jsav, at + 16)?;
@@ -374,7 +381,9 @@ pub struct Report {
 
 /// Header + integrity check + decrypt + unpad + LZ4 + JSAV check, like decrypt_save() in Python.
 pub fn decrypt_save(p: &Params, raw: &[u8]) -> Result<Report> {
+    if raw.len() > MAX_SAVE { return Err(Error::user("Save exceeds 64 MiB.")); }
     let hdr = parse_header(raw)?;
+    if hdr.decoded as usize > MAX_DECODED { return Err(Error::user("Decoded save exceeds 128 MiB.")); }
     let flags = hdr.flags;
     let trailer = if flags & (ENCRYPTED | INTEGRITY) != 0 { TAG } else { 0 };
     let end = hdr.stored as usize;
@@ -386,6 +395,7 @@ pub fn decrypt_save(p: &Params, raw: &[u8]) -> Result<Report> {
         return Err(Error::other(format!("encrypted payload length 0x{:X} is not a positive multiple of 16", ct.len())));
     }
     let tag_ok = if flags & INTEGRITY != 0 { Some(save_tag(p, &raw[..end - TAG])[..] == raw[end - TAG..end]) } else { None };
+    if tag_ok == Some(false) { return Err(Error::user("Save integrity tag failed.")); }
     let (comp, pad_ok) = if flags & ENCRYPTED != 0 {
         let plain = ctr_crypt(p, ct);
         match pkcs7_unpad(&plain) {

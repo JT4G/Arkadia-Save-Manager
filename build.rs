@@ -9,17 +9,12 @@ fn main() {
     let version = env!("CARGO_PKG_VERSION");
     let nums: Vec<u16> = version.split('.').map(|n| n.parse().unwrap_or(0)).collect();
     let (a, b, c) = (nums.first().copied().unwrap_or(0), nums.get(1).copied().unwrap_or(0), nums.get(2).copied().unwrap_or(0));
-    let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     let out = std::env::var("OUT_DIR").unwrap();
-    for (bin, icon, desc) in [
-        ("GTA6-Save-to-Anything", "anything.ico", "GTA VI Save to Anything - PS5 and PC emulator saves"),
-        ("gta6save", "gta6save.ico", "GTA VI save converter (command line)"),
+    for (bin, desc) in [
+        ("Arkadia-Save-Manager", "Arkadia Save Manager - read-only Xbox save export"),
     ] {
-        let icon_path = Path::new(&root).join("assets").join(icon);
-        println!("cargo:rerun-if-changed={}", icon_path.display());
         let rc = format!(
-            r#"1 ICON "{icon}"
-1 VERSIONINFO
+            r#"1 VERSIONINFO
 FILEVERSION {a},{b},{c},0
 PRODUCTVERSION {a},{b},{c},0
 FILEOS 0x40004
@@ -29,13 +24,13 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "CompanyName", "Noamb15"
+      VALUE "CompanyName", "JT4G"
       VALUE "FileDescription", "{desc}"
       VALUE "FileVersion", "{version}"
       VALUE "InternalName", "{bin}"
       VALUE "LegalCopyright", "MIT License - made by Noamb15"
       VALUE "OriginalFilename", "{bin}.exe"
-      VALUE "ProductName", "GTA VI Save to Anything"
+      VALUE "ProductName", "Arkadia Save Manager"
       VALUE "ProductVersion", "{version}"
     END
   END
@@ -45,7 +40,6 @@ BEGIN
   END
 END
 "#,
-            icon = icon_path.display().to_string().replace('\\', "\\\\"),
         );
         let rc_path = Path::new(&out).join(format!("{}.rc", bin));
         std::fs::write(&rc_path, rc).unwrap();
