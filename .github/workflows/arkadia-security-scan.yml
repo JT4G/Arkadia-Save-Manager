@@ -1,0 +1,66 @@
+name: Scan exact v0.2 build (no execution)
+on:
+  push:
+    branches: [arkadia-v02-security-audit]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  defender:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - name: Inspect Defender availability
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $status = Get-MpComputerStatus
+          $status | Select-Object AMServiceEnabled, AMRunningMode, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
+          if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled -or $status.AMRunningMode -ne 'Normal') {
+            throw 'No active Microsoft Defender scanner available. No antivirus verdict.'
+          }
+          try { Update-MpSignature -ErrorAction Stop } catch { Write-Warning "Signature update could not complete: $_" }
+          $status = Get-MpComputerStatus
+          $status | Select-Object AMServiceEnabled, AMRunningMode, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
+          if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled -or !$status.AntivirusSignatureLastUpdated -or $status.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-7)) {
+            throw 'Scanner is unavailable or signatures are stale. No antivirus verdict.'
+          }
+      - name: Obtain exact archived build and check hashes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = Join-Path $env:RUNNER_TEMP 'Arkadia-v02-security-scan'
+          New-Item -ItemType Directory -Path $folder | Out-Null
+          $zip = Join-Path $folder 'Arkadia-Save-Manager-v0.2-windows-x64.zip'
+          Invoke-WebRequest -Uri 'https://api.github.com/repos/JT4G/Arkadia-Save-Manager/actions/artifacts/17923899805/zip' -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' } -OutFile $zip
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne 'e0fa103759934add0624db3d6531fa383935cee661259f12cae0a151630c64eb') { throw "ZIP mismatch: $actual" }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $folder 'extracted')
+          $exe = Join-Path $folder 'extracted\Arkadia-Save-Manager.exe'
+          $actual = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne 'e2e38b93ceb65387853b1f6d566f4cb0ba4ab5467303afca75a6c6512d5a2f49') { throw "EXE mismatch: $actual" }
+          Write-Host "Hashes verified; executable will not be launched."
+      - name: Custom antivirus scan of original ZIP and EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = Join-Path $env:RUNNER_TEMP 'Arkadia-v02-security-scan'
+          $since = (Get-Date).AddMinutes(-10)
+          $start = Get-Date
+          Start-MpScan -ScanType CustomScan -ScanPath $folder
+          Start-Sleep -Seconds 5
+          $events = @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1000,1001,1002,1116,1117;StartTime=$since} -ErrorAction SilentlyContinue)
+          $events | Select-Object TimeCreated,Id,Message | Format-List
+          $detections = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $since -and ($_.Resources -join ';') -like '*Arkadia-v02-security-scan*' })
+          if ($detections.Count) { $detections | Format-List; throw 'Defender detection recorded. Do not release.' }
+          if (@($events | Where-Object { $_.Id -in 1116,1117 -and $_.Message -like '*Arkadia-v02-security-scan*' }).Count) { throw 'Defender detection event recorded. Do not release.' }
+          if (@($events | Where-Object { $_.Id -eq 1002 -and $_.TimeCreated -ge $start }).Count) { throw 'Scan interrupted. No antivirus verdict.' }
+          if (!@($events | Where-Object { $_.Id -eq 1001 -and $_.TimeCreated -ge $start }).Count) { throw 'No scan completion event. No confirmed antivirus verdict.' }
+          $zip = Join-Path $folder 'Arkadia-Save-Manager-v0.2-windows-x64.zip'
+          $exe = Join-Path $folder 'extracted\Arkadia-Save-Manager.exe'
+          if ((Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant() -cne 'e0fa103759934add0624db3d6531fa383935cee661259f12cae0a151630c64eb') { throw 'ZIP changed during scanning' }
+          if ((Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant() -cne 'e2e38b93ceb65387853b1f6d566f4cb0ba4ab5467303afca75a6c6512d5a2f49') { throw 'EXE changed during scanning' }
+          Write-Host 'Defender scan completed; no matching threat detection recorded. This is not a guarantee of safety.'
