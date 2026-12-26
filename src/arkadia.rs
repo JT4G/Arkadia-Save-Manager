@@ -130,7 +130,7 @@ pub fn export_snapshot(snap: &[xbox::CloudFile], parent: &Path, emu: Emu, log: L
     entries.sort_by(|a,b| a.0.cmp(&b.0));
     zip_file(&dir.join("PC-story-saves.zip"), &entries)?;
     let notes = format!(
-        "Arkadia Save Manager - preview (based on upstream 4.0.1)\r\n\
+        "Arkadia Save Manager v0.1 - preview (based on upstream 4.0.1)\r\n\
          Xbox-original-backup.zip: original cloud container blobs and index; keep privately.\r\n\
          PC-story-saves.zip: verified Xbox-format story slots for {}.\r\n\
          No emulator or Xbox save was written to by Arkadia.\r\n\

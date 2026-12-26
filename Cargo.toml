@@ -1,6 +1,6 @@
 [package]
 name = "gta6save"
-version = "4.0.1"
+version = "0.1.0"
 edition = "2024"
 autobins = false
 autotests = false

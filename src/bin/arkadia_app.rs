@@ -6,6 +6,23 @@ use gta6save::{arkadia, victory::Emu};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 
+const APP_TITLE: &str = concat!("Arkadia Save Manager v", env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"));
+const WINDOW_TITLE: &str = concat!("Arkadia Save Manager v", env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"), " - Created by JT4G");
+const JT4G_URL: &str = "https://jt4g.com";
+
+/// Open the fixed homepage in the default browser only when the user clicks the link.
+fn open_homepage() -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        std::process::Command::new(root.join("explorer.exe")).arg(JT4G_URL).spawn().map(|_| ())
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open").arg(JT4G_URL).spawn().map(|_| ())
+    }
+}
+
 enum Event {
     Log(String),
     Done(gta6save::Result<arkadia::Export>),
@@ -84,7 +101,14 @@ impl eframe::App for Arkadia {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll();
         let busy = self.rx.is_some();
-        ui.heading("Arkadia Save Manager");
+        ui.horizontal_wrapped(|ui| {
+            ui.heading(format!("{APP_TITLE} - Created by"));
+            if ui.link(egui::RichText::new("JT4G").heading()).on_hover_text(JT4G_URL).clicked() {
+                if let Err(e) = open_homepage() {
+                    self.log.push(format!("Could not open {JT4G_URL}: {e}"));
+                }
+            }
+        });
         ui.label(egui::RichText::new("Xbox retail → PC emulator • preview").color(egui::Color32::from_rgb(95, 205, 180)));
         ui.separator();
         ui.label("Download your own GTA VI story saves. The Xbox cloud is read-only; output goes to a new folder.");
@@ -124,8 +148,7 @@ impl eframe::App for Arkadia {
         egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
             for line in &self.log { ui.label(line); }
         });
-        ui.separator();
-        ui.small("Created by JT4G • Based on Noamb15's MIT-licensed GTA VI Save to Anything 4.0.1");
+
     }
 }
 
@@ -144,5 +167,5 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default().with_inner_size([700.0, 640.0]).with_min_inner_size([560.0, 480.0]),
         ..Default::default()
     };
-    eframe::run_native("Arkadia Save Manager", opts, Box::new(|_| Ok(Box::new(Arkadia::default()))))
+    eframe::run_native(WINDOW_TITLE, opts, Box::new(|_| Ok(Box::new(Arkadia::default()))))
 }
