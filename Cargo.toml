@@ -1,12 +1,12 @@
 [package]
 name = "gta6save"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 autobins = false
 autotests = false
 autoexamples = false
 autobenches = false
-description = "Arkadia Save Manager: read-only Xbox cloud save export"
+description = "Arkadia Save Manager: read-only Xbox export and local VODKA save manager"
 license = "MIT"
 repository = "https://github.com/JT4G/Arkadia-Save-Manager"
 authors = ["Noamb15", "JT4G"]

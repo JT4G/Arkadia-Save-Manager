@@ -1,9 +1,10 @@
-//! Arkadia Save Manager: read-only Xbox cloud export.
+//! Arkadia Save Manager: read-only Xbox cloud export and local VODKA management.
 pub mod asav;
 pub mod params;
 pub mod victory;
 pub mod xbox;
 pub mod arkadia;
+pub mod vodka;
 
 use std::fmt;
 

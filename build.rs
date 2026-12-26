@@ -11,7 +11,7 @@ fn main() {
     let (a, b, c) = (nums.first().copied().unwrap_or(0), nums.get(1).copied().unwrap_or(0), nums.get(2).copied().unwrap_or(0));
     let out = std::env::var("OUT_DIR").unwrap();
     for (bin, desc) in [
-        ("Arkadia-Save-Manager", "Arkadia Save Manager - read-only Xbox save export"),
+        ("Arkadia-Save-Manager", "Arkadia Save Manager - Xbox export and VODKA local save manager"),
     ] {
         let rc = format!(
             r#"1 VERSIONINFO

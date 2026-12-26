@@ -130,12 +130,12 @@ pub fn export_snapshot(snap: &[xbox::CloudFile], parent: &Path, emu: Emu, log: L
     entries.sort_by(|a,b| a.0.cmp(&b.0));
     zip_file(&dir.join("PC-story-saves.zip"), &entries)?;
     let notes = format!(
-        "Arkadia Save Manager v0.1 - preview (based on upstream 4.0.1)\r\n\
+        "Arkadia Save Manager v0.2 - preview (based on upstream 4.0.1)\r\n\
          Xbox-original-backup.zip: original cloud container blobs and index; keep privately.\r\n\
          PC-story-saves.zip: verified Xbox-format story slots for {}.\r\n\
-         No emulator or Xbox save was written to by Arkadia.\r\n\
+         The download/export operation did not write any Xbox or emulator saves.\r\n\
          This is a STAGING archive, not a full emulator backup. It contains no emulator profile/settings.\r\n\
-         Before importing: close the emulator, back up its entire save directory, then extract this archive to a temporary folder.\r\n\
+         For VODKA: close the emulator and game, then select this archive in Arkadia v0.2's Import tab. The app verifies and backs up local saves before installing. For manual import, first back up the entire save directory.\r\n\
          Do NOT replace the whole emulator save directory or overwrite existing versions.\r\n\
          Match the existing emulator user/SCID and slot folders. For an existing slot use a new version above its highest version.\r\n\
          For Victory/Mandy verify importer requirements and retain the current profile before importing.\r\n\
