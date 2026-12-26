@@ -11,21 +11,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
-      - name: Inspect Defender availability
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $status = Get-MpComputerStatus
-          $status | Select-Object AMServiceEnabled, AMRunningMode, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
-          if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled -or $status.AMRunningMode -ne 'Normal') {
-            throw 'No active Microsoft Defender scanner available. No antivirus verdict.'
-          }
-          try { Update-MpSignature -ErrorAction Stop } catch { Write-Warning "Signature update could not complete: $_" }
-          $status = Get-MpComputerStatus
-          $status | Select-Object AMServiceEnabled, AMRunningMode, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
-          if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled -or !$status.AntivirusSignatureLastUpdated -or $status.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-7)) {
-            throw 'Scanner is unavailable or signatures are stale. No antivirus verdict.'
-          }
       - name: Obtain exact archived build and check hashes
         shell: pwsh
         env:
@@ -48,6 +33,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $folder = Join-Path $env:RUNNER_TEMP 'Arkadia-v02-security-scan'
+          $status = Get-MpComputerStatus
+          $status | Select-Object AMServiceEnabled, AMRunningMode, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
+          if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled -or $status.AMRunningMode -ne 'Normal' -or !$status.AntivirusSignatureLastUpdated -or $status.AntivirusSignatureLastUpdated -lt (Get-Date).AddHours(-24)) { throw 'No active scanner with current signatures. No antivirus verdict.' }
           $since = (Get-Date).AddMinutes(-10)
           $start = Get-Date
           Start-MpScan -ScanType CustomScan -ScanPath $folder
